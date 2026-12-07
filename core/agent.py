@@ -1,29 +1,17 @@
 import os
 import time
+from typing import Any
+
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
-from typing import Any
 
+from core.prompts import QA_SYSTEM_PROMPT, REVIEW_SYSTEM_PROMPT
 from core.tools import write_code_file, read_code_file, run_tests
 
 # Загружаем GEMINI_API_KEY из файла .env в переменные окружения
 load_dotenv()
-SYSTEM_PROMPT = """
-Ты — Senior Python QA Automation Engineer.
-Твоя задача — анализировать переданный исходный код и покрывать его исчерпывающими unit-тестами на базе pytest.
-
-Строгий алгоритм твоей работы:
-1. Сначала прочитай целевой файл с кодом с помощью инструмента `read_code_file`.
-2. Проанализируй все ветки логики, граничные значения (0, отрицательные числа, максимумы) и исключения (raises).
-3. Сгенерируй чистый файл с тестами и сохрани его в папку `tests/` 
-(например, для `sample_app/discount.py` создай `tests/test_discount.py`) с помощью `write_code_file`.
-4. Обязательно запусти написанные тесты через `run_tests`.
-5. Если тесты упали (`passed: False`) — изучи вывод ошибки в `output`, исправь файл с тестами через `write_code_file` 
-и перезапусти `run_tests`, пока все тесты не станут зелёными.
-6. Когда тесты успешно пройдут, дай краткий финальный отчёт: какие сценарии покрыты и какой результат показал pytest.
-"""
 
 # Реестр доступных инструментов: связываем текстовое имя функции с реальным объектом функции в Python
 AVAILABLE_TOOLS: dict[str, Any] = {
@@ -47,37 +35,53 @@ def send_with_retry(chat, message, max_retries: int = 4) -> Any:
     raise RuntimeError("Не удалось получить ответ от Gemini API после всех попыток.")
 
 
-def run_qa_agent(target_file: str, max_steps: int = 10) -> None:
+def run_agent(target_file: str, mode: str = "test", max_steps: int = 10) -> None:
     """
-    Запускает автономный цикл работы AI-агента для генерации и проверки unit-тестов.
+    Запускает автономный цикл AI-агента в выбранном режиме:
+    - 'test': генерация и самоисправление unit-тестов на pytest
+    - 'review': аудит кода без внесения изменений (read-only)
     """
     if not os.getenv("GEMINI_API_KEY"):
         raise RuntimeError("Ошибка: переменная GEMINI_API_KEY не найдена. Проверь файл .env")
+
+    # Настраиваем промпт, набор инструментов и задачу в зависимости от режима
+    if mode == "test":
+        system_prompt = QA_SYSTEM_PROMPT
+        active_tools: list[Any] = [read_code_file, write_code_file, run_tests]
+        initial_task = (
+            f"Проанализируй файл `{target_file}`, напиши для него unit-тесты на pytest "
+            "и убедись, что они проходят."
+        )
+
+    elif mode == "review":
+        system_prompt = REVIEW_SYSTEM_PROMPT
+        active_tools = [read_code_file]
+        initial_task = f"Прочитай файл `{target_file}` и проведи его детальный Code Review."
+    else:
+        raise ValueError(f"Неизвестный режим '{mode}'. Допустимые значения: 'test', 'review'.")
 
     client = genai.Client()
 
     # Настраиваем модель: передаём системную инструкцию, список инструментов
     # и отключаем автовызов, чтобы управлять каждым шагом вручную и логировать процесс
     config = types.GenerateContentConfig(
-        system_instruction=SYSTEM_PROMPT,
-        tools=list(AVAILABLE_TOOLS.values()),
+        system_instruction=system_prompt,
+        tools=list[Any](active_tools),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         temperature=0.2, # Низкая температура = минимум фантазий, максимум точности в коде
     )
 
     chat = client.chats.create(model="gemini-3.5-flash-lite", config=config)
-    print(f"\n[AGENT] Запуск анализа и генерации тестов для: {target_file}")
-    response = send_with_retry(
-        chat,
-        f"Проанализируй файл `{target_file}`, напиши для него unit-тесты на pytest и убедись, что они проходят."
-    )
+    print(f"\n[AGENT] Режим: {mode.upper()} | Цель: {target_file}")
+    response = send_with_retry(chat, initial_task)
+
     step = 0
     while step < max_steps:
         step += 1
 
         # Если модель НЕ просит вызвать инструмент - значит она закончила работу и вернула финальный текст
         if not response.function_calls:
-            print("\n[AGENT] Работа завершена! Финальный отчёт:\n")
+            print(f"\n[AGENT] Работа завершена ({mode.upper()})! Финальный отчёт:\n")
             print(response.text)
             return
 
@@ -112,4 +116,4 @@ def run_qa_agent(target_file: str, max_steps: int = 10) -> None:
     print(f"\n[AGENT] Достигнут лимит шагов ({max_steps}). Остановка для защиты от зацикливания.")
 
 if __name__ == "__main__":
-    run_qa_agent("sample_app/discount.py")
+    run_agent("sample_app/discount.py", mode="test")
