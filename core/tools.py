@@ -10,7 +10,11 @@ from pathlib import Path
 # parent.parent — это корень проекта AI QA & Review Agent
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-def run_tests(test_target: str) -> dict:
+def _is_within_project(target_path: Path) -> bool:
+    """Проверяет, что путь строго внутри проекта (без уязвимости prefix bypass)."""
+    return target_path.is_relative_to(BASE_DIR)
+
+def run_tests(test_target: str, timeout: int = 30) -> dict:
     """
     Запускает pytest для указанного файла или папки.
     Возвращает статус прохождения теста и текст вывода терминала.
@@ -31,6 +35,12 @@ def run_tests(test_target: str) -> dict:
             "exit_code": process.returncode,
             "output": output_text,
         }
+    except subprocess.TimeoutExpired:
+        return {
+            "passed": False,
+            "exit_code": -2,
+            "output": f"Таймаут: выполнение тестов превысило {timeout} сек.",
+        }
     except Exception as exc:
         return {
             "passed": False,
@@ -47,7 +57,7 @@ def read_code_file(relative_path: str) -> dict:
     target_path = (BASE_DIR / relative_path).resolve()
 
     # Защита: проверяем, что файл не пытается вылезти наружу проекта
-    if not str(target_path).startswith(str(BASE_DIR)):
+    if not _is_within_project(target_path):
         return {"error": f"Доступ запрещен: путь выходит за пределы проекта -> {relative_path}"}
 
     # Проверяем, существует ли файл физически на диске
@@ -72,7 +82,7 @@ def write_code_file(relative_path: str, content: str) -> dict:
     """
     target_path = (BASE_DIR / relative_path).resolve()
 
-    if not str(target_path).startswith(str(BASE_DIR)):
+    if not _is_within_project(target_path):
         return {
             "success": False,
             "error": f"Доступ запрещен: путь находится за пределами проекта -> {relative_path}",
