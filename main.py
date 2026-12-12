@@ -1,7 +1,11 @@
 import argparse
-from core.agent import run_agent
+import sys
+from pathlib import Path
 
-def pars_args() -> argparse.Namespace:
+from core.agent import AgentAPIError, run_agent
+
+
+def parse_args() -> argparse.Namespace:
     """Разбирает аргументы командной строки."""
     parser = argparse.ArgumentParser(
         description="AI QA & Review Agent - автономный агент для генерации тестов и ревью кода."
@@ -25,11 +29,33 @@ def pars_args() -> argparse.Namespace:
         default=10,
         help="Максимум шагов цикла ReAct (по умолчанию: 10)",
     )
+    parser.add_argument(
+        "-o",
+        "--output",
+        default=None,
+        help="Путь к файлу для сохранения отчёта (например: reviews/tools_review.md)",
+    )
     return parser.parse_args()
 
+
 def main() -> None:
-     args = pars_args()
-     run_agent(target_file=args.target, mode=args.mode, max_steps=args.max_steps)
+    args = parse_args()
+    try:
+        report = run_agent(
+            target_file=args.target,
+            mode=args.mode,
+            max_steps=args.max_steps,
+        )
+    except (AgentAPIError, ValueError, RuntimeError) as exc:
+        print(f"\n[ERROR] {exc}")
+        sys.exit(1)
+
+    if args.output and report:
+        output_path = Path(args.output)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(report, encoding="utf-8")
+        print(f"\n[SAVED] Отчёт сохранён в файл: {output_path}")
+
 
 if __name__ == "__main__":
     main()

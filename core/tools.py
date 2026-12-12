@@ -25,6 +25,7 @@ def run_tests(test_target: str, timeout: int = 30) -> dict:
             [sys.executable, "-m", "pytest", test_target, "-v", "--tb=short"],
             capture_output=True,
             text=True,
+            timeout=timeout,
         )
         # код возврата 0 - тесты прошли, любое другое число - не прошли
         is_passed = process.returncode == 0
@@ -73,7 +74,7 @@ def read_code_file(relative_path: str) -> dict:
         code = target_path.read_text(encoding="utf-8")
         return {"content": code, "error": None}
     except Exception as exc:
-        return {"error": f"Ошибка при чтении файла: {str(exc)}"}
+        return {"content": None, "error": f"Ошибка при чтении файла: {str(exc)}"}
 
 def write_code_file(relative_path: str, content: str) -> dict:
     """
@@ -102,29 +103,3 @@ def write_code_file(relative_path: str, content: str) -> dict:
             "success": False,
             "error": f"Ошибка при записи файла: {str(exc)}",
         }
-
-if __name__ == "__main__":
-    print("Проверяем работу инструмента:")
-    # Попробуем запустить несуществующий файл, чтобы увидеть, как среагирует функция
-    res = run_tests("non_existent_test.py")
-    print(f"Тесты прошли успешно? -> {res['passed']}")
-    print(f"Код завершения: {res['exit_code']}")
-    print("Вывод терминала:")
-    print(res["output"])
-    print("--- Проверка инструмента чтения файлов ---")
-
-    # 1. Пробуем прочитать сам этот файл tools.py
-    self_read = read_code_file("core/tools.py")
-    if self_read["error"]:
-        print(f"Ошибка: {self_read['error']}")
-    else:
-        print(f"Файл успешно прочитан! Количество символов: {len(self_read['content'])}")
-        print("Первые 100 символов:")
-        print(self_read["content"][:100])
-
-    # 2. Пробуем прочитать несуществующий файл
-    bad_read = read_code_file("core/ghost.py")
-    print(f"\nТест с несуществующим файлом: {bad_read}")
-
-    print("1. Тест записи:", write_code_file("sandbox/hello_test.py", "def test_ok():\n    assert 1 == 1\n"))
-    print("2. Тест защиты:", write_code_file("../hack.py", "print('boom')"))

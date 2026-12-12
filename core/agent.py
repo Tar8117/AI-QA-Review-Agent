@@ -13,6 +13,9 @@ from core.tools import write_code_file, read_code_file, run_tests
 # Загружаем GEMINI_API_KEY из файла .env в переменные окружения
 load_dotenv()
 
+class AgentAPIError(Exception):
+    """Выбрасывается, когда Gemini API недоступен после всех попыток повтора."""
+
 # Реестр доступных инструментов: связываем текстовое имя функции с реальным объектом функции в Python
 AVAILABLE_TOOLS: dict[str, Any] = {
     "read_code_file": read_code_file,
@@ -20,22 +23,27 @@ AVAILABLE_TOOLS: dict[str, Any] = {
     "run_tests": run_tests,
 }
 
-def send_with_retry(chat, message, max_retries: int = 4) -> Any:
+def send_with_retry(chat: Any, message: Any, max_retries: int = 5) -> Any:
     """Отправляет сообщение в чат с автоматическими повторами при 503/429."""
     for attempt in range(1, max_retries + 1):
         try:
             return chat.send_message(message)
         except APIError as e:
-            if e.code in (429, 503) and attempt < max_retries:
-                wait_seconds = 5 * attempt
-                print(f"[RETRY] API вернул {e.code}. Ждём {wait_seconds} сек. (попытка {attempt}/{max_retries})...")
-                time.sleep(wait_seconds)
-            else:
-                raise
-    raise RuntimeError("Не удалось получить ответ от Gemini API после всех попыток.")
+            if e.code in (429, 503):
+                if attempt < max_retries:
+                    wait_seconds = 5 * attempt
+                    print(f"[RETRY] API вернул {e.code}. Ждём {wait_seconds} сек. (попытка {attempt}/{max_retries})...")
+                    time.sleep(wait_seconds)
+                    continue
+                raise AgentAPIError(
+                    f"Серверы Gemini API не ответили после {max_retries} попыток (код {e.code})."
+                ) from e # from e сохранит полную инфу о том, какая из двух ошибок (429, 503)
+            raise # покажет точную ошибку, отличную от 429, 503
+    raise AgentAPIError("Не удалось получить ответ от Gemini API.") # этот raise для max_retries=0, когда цикл
+    # не выполнится, чтобы не было непонятного возврата none
 
 
-def run_agent(target_file: str, mode: str = "test", max_steps: int = 10) -> None:
+def run_agent(target_file: str, mode: str = "test", max_steps: int = 10) -> str | None:
     """
     Запускает автономный цикл AI-агента в выбранном режиме:
     - 'test': генерация и самоисправление unit-тестов на pytest
@@ -81,9 +89,10 @@ def run_agent(target_file: str, mode: str = "test", max_steps: int = 10) -> None
 
         # Если модель НЕ просит вызвать инструмент - значит она закончила работу и вернула финальный текст
         if not response.function_calls:
+            report_text = response.text or ""
             print(f"\n[AGENT] Работа завершена ({mode.upper()})! Финальный отчёт:\n")
-            print(response.text)
-            return
+            print(report_text)
+            return report_text
 
         # Если модель запросила один или несколько инструментов - выполняем их по очереди
         tool_response_parts = []
@@ -95,12 +104,16 @@ def run_agent(target_file: str, mode: str = "test", max_steps: int = 10) -> None
 
             print(f"[STEP {step}] LLM вызывает инструмент: {func_name}({func_args})")
 
-            tool_func = AVAILABLE_TOOLS.get(func_name)
+            tool_func = AVAILABLE_TOOLS.get(func_name) # метод словаря .get(key, default=None) не падает с KeyError,
+            # просто возвращает None
             if tool_func is None:
                 result = {"error": f"Неизвестный инструмент: {func_name}"}
             else:
-                # Распаковываем словарь аргументов (**func_args) прямо в нашу Python-функцию
-                result = tool_func(**func_args)
+                try:
+                    # Распаковываем словарь аргументов (**func_args) прямо в нашу Python-функцию
+                    result = tool_func(**func_args)
+                except Exception as exc:
+                    result = {"error": f"Ошибка выполнения инструмента {func_name}: {str(exc)}"}
 
             print(f"[STEP {step}] Результат {func_name}: {str(result)[:160]}...")
 
@@ -114,6 +127,4 @@ def run_agent(target_file: str, mode: str = "test", max_steps: int = 10) -> None
         # Возвращаем результаты выполнения инструментов обратно в чат модели для следующего шага размышлений
         response = send_with_retry(chat, tool_response_parts)
     print(f"\n[AGENT] Достигнут лимит шагов ({max_steps}). Остановка для защиты от зацикливания.")
-
-if __name__ == "__main__":
-    run_agent("sample_app/discount.py", mode="test")
+    return None
