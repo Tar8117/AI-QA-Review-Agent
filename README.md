@@ -109,6 +109,7 @@ python main.py -t core/agent.py -m review -o reviews/agent_review.md --max-steps
 ```bash
 python main.py --help
 ```
+> **Note on `--max-steps`:** Limits loop iterations to avoid infinite loops and control API token usage. `review` mode usually finishes in 2 steps (`5` is plenty), while `test` mode needs more iterations if tests require fixes (keep `10` or higher). Because `test` mode only edits test files (never your source code), hitting the step limit may indicate a bug in the target file. In that case, run `--mode review` to inspect it.
 
 | Flag | Short | Default | Description |
 |---|---|---|---|
