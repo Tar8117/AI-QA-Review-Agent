@@ -4,15 +4,60 @@ from pathlib import Path
 
 
 # Корень проекта: папка, в которой лежит сама папка core/
-# __file__ — это путь к текущему файлу tools.py
+# __file__ - это путь к текущему файлу tools.py
 # resolve() превращает его в абсолютный путь
-# parent — это папка core
-# parent.parent — это корень проекта AI QA & Review Agent
-BASE_DIR = Path(__file__).resolve().parent.parent
+# parent - это папка core
+# parent.parent - это корень проекта AI QA & Review Agent
+
+# Папка самого агента по умолчанию
+DEFAULT_BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Текущий целевой проект (может меняться через --repo)
+TARGET_REPO: Path = DEFAULT_BASE_DIR
+
+# Служебные папки, которые не нужно сканировать агенту
+IGNORED_DIRS = {"venv", ".venv", ".git", "__pycache__", ".pytest_cache", "node_modules", "build", "dist"}
+
+def set_target_repo(repo_path: str | Path) -> Path:
+    """Устанавливает корневую папку целевого проекта, с которым работает агент."""
+    global TARGET_REPO
+    resolved = Path(repo_path).resolve()
+    if not resolved.exists() or not resolved.is_dir():
+        raise ValueError(f"Целевая папка проекта не найдена: {repo_path}")
+    TARGET_REPO = resolved
+    return TARGET_REPO
 
 def _is_within_project(target_path: Path) -> bool:
     """Проверяет, что путь строго внутри проекта (без уязвимости prefix bypass)."""
-    return target_path.is_relative_to(BASE_DIR)
+    return target_path.is_relative_to(TARGET_REPO)
+
+def _find_python_executable() -> str:
+    """Ищет Python внутри venv/.venv целевого проекта, иначе берёт текущий."""
+    candidates = [
+        TARGET_REPO / "venv" / "Scripts" / "python.exe",
+        TARGET_REPO / ".venv" / "Scripts" / "python.exe",
+        TARGET_REPO / "venv" / "bin" / "python",
+        TARGET_REPO / ".venv" / "bin" / "python",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return sys.executable
+
+def list_project_files() -> dict:
+    """Возвращает список всех Python-файлов внутри целевого проекта."""
+    try:
+        files: list[str] = []
+        for path in TARGET_REPO.rglob("*.py"):
+            rel_path = path.relative_to(TARGET_REPO)
+            # Пропускаем файлы, если в их пути внутри проекта есть служебные папки
+            if any(part in IGNORED_DIRS for part in rel_path.parts):
+                continue
+            files.append(rel_path.as_posix())
+        files.sort()
+        return {"repo_root": str(TARGET_REPO), "files": files, "error": None}
+    except Exception as exc:
+        return {"repo_root": str(TARGET_REPO), "files": [], "error": f"Ошибка сканирования: {str(exc)}"}
 
 def run_tests(test_target: str, timeout: int = 30) -> dict:
     """
@@ -20,12 +65,22 @@ def run_tests(test_target: str, timeout: int = 30) -> dict:
     Возвращает статус прохождения теста и текст вывода терминала.
     """
     # запуск команды pytest через системный процесс
+    target_path = (TARGET_REPO / test_target).resolve()
+    if not _is_within_project(target_path):
+        return {
+            "passed": False,
+            "exit_code": -1,
+            "output": f"Доступ запрещен: путь выходит за пределы проекта -> {test_target}",
+        }
+
+    python_exe = _find_python_executable()
     try:
         process = subprocess.run(
-            [sys.executable, "-m", "pytest", test_target, "-v", "--tb=short"],
+            [python_exe, "-m", "pytest", test_target, "-v", "--tb=short"],
             capture_output=True,
             text=True,
             timeout=timeout,
+            cwd=str(TARGET_REPO),
         )
         # код возврата 0 - тесты прошли, любое другое число - не прошли
         is_passed = process.returncode == 0
@@ -55,7 +110,7 @@ def read_code_file(relative_path: str) -> dict:
     Возвращает словарь с содержимым или описанием ошибки.
     """
     # Соединяем корень проекта с переданным путем через слэш
-    target_path = (BASE_DIR / relative_path).resolve()
+    target_path = (TARGET_REPO / relative_path).resolve()
 
     # Защита: проверяем, что файл не пытается вылезти наружу проекта
     if not _is_within_project(target_path):
@@ -81,7 +136,7 @@ def write_code_file(relative_path: str, content: str) -> dict:
     Безопасно записывает сгенерированный код или тесты в файл внутри проекта.
     Автоматически создает недостающие папки, если их еще нет.
     """
-    target_path = (BASE_DIR / relative_path).resolve()
+    target_path = (TARGET_REPO / relative_path).resolve()
 
     if not _is_within_project(target_path):
         return {

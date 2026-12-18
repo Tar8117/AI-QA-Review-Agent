@@ -10,15 +10,17 @@ Implemented directly with the official SDK without high-level agent frameworks t
 
 - **Two CLI Modes (`--mode`)**
   - `test` *(default)*: Reads a Python file, writes parametrized `pytest` unit tests (`@pytest.mark.parametrize`, `pytest.raises`), runs them, and fixes failing assertions until tests pass.
-  - `review`: Reviews the target file for bugs, edge cases, security issues, and code style in **read-only mode** (only `read_code_file` is available to the model).
+  - `review`: Reviews the target file for bugs, edge cases, security issues, and code style in **read-only mode** (only `list_project_files` and `read_code_file` are available to the model).
+- **File Export (`--output`)**
+  - Optional `-o / --output` flag saves the final Markdown report to a file.
+- **External Project Support (`--repo`)**
+  - Can analyze any local Python repository, inspect its file structure (`list_project_files`), auto-detect its `venv` / `.venv`, and run `pytest` inside that project's directory.
 - **Explicit ReAct Loop**
   - Automatic function calling is disabled (`AutomaticFunctionCallingConfig(disable=True)`), so every tool call is logged to the console and limited by `--max-steps`.
 - **Safety & Error Handling**
-  - **Directory boundary check:** File paths are normalized with `Path.resolve()` and verified with `Path.is_relative_to(BASE_DIR)` to block Path Traversal outside the project folder.
-  - **Isolated test runs:** Runs `pytest` via `sys.executable -m pytest` with a `30s` default timeout.
+  - **Directory boundary check:** File paths are normalized with `Path.resolve()` and verified with `Path.is_relative_to(TARGET_REPO)` to block Path Traversal outside the target project folder.
+  - **Isolated test runs:** Runs pytest via the target project's venv (or sys.executable fallback) with -m pytest and a 30s default timeout.
   - **API retry & clean CLI errors:** Retries transient `429` / `503` errors with increasing delays (`5s * attempt`) and raises a custom `AgentAPIError` (`raise ... from e`) so the CLI exits cleanly without a raw traceback.
-- **File Export (`--output`)**
-  - Optional `-o / --output` flag saves the final Markdown report to a file.
 
 ---
 
@@ -86,7 +88,7 @@ GEMINI_API_KEY=your_gemini_api_key_here
 
 ## Usage
 
-### Generate and run unit tests(`test` is the default mode)
+### Generate and run unit tests (`test` is the default mode)
 ```bash
 python main.py -t sample_app/discount.py -m test
 ```
@@ -105,11 +107,16 @@ python main.py -t core/tools.py -m review
 python main.py -t core/agent.py -m review -o reviews/agent_review.md --max-steps 5
 ```
 
+### Analyze an external repository
+```bash
+python main.py --repo "D:\Dev\pizza-store" -t src/api/pizzaservice_api.py -m review
+```
+
 ### Show all CLI options
 ```bash
 python main.py --help
 ```
-> **Note on `--max-steps`:** Limits loop iterations to avoid infinite loops and control API token usage. `review` mode usually finishes in 2 steps (`5` is plenty), while `test` mode needs more iterations if tests require fixes (keep `10` or higher). Because `test` mode only edits test files (never your source code), hitting the step limit may indicate a bug in the target file. In that case, run `--mode review` to inspect it.
+> **Note on `--max-steps`:** Limits loop iterations to avoid infinite loops and control API token usage. `review` mode usually finishes in 2-4 steps (`5` is plenty), while `test` mode needs more iterations if tests require fixes (keep `10` or higher). Because `test` mode only edits test files (never your source code), hitting the step limit may indicate a bug in the target file. In that case, run `--mode review` to inspect it.
 
 | Flag | Short | Default | Description |
 |---|---|---|---|
@@ -117,6 +124,7 @@ python main.py --help
 | `--mode` | `-m` | `test` | Agent mode: `test` or `review` |
 | `--max-steps` | -- | `10` | Maximum number of loop steps |
 | `--output` | `-o` | `None` | File path to save the final report |
+| `--repo` | `-r` | `None` | Path to an external project directory (defaults to the agent folder) |
 
 ---
 
