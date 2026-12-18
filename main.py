@@ -11,6 +11,12 @@ def parse_args() -> argparse.Namespace:
         description="AI QA & Review Agent - автономный агент для генерации тестов и ревью кода."
     )
     parser.add_argument(
+        "-r",
+        "--repo",
+        default=None,
+        help="Путь к папке внешнего проекта (по умолчанию - папка самого агента)",
+    )
+    parser.add_argument(
         "-t",
         "--target",
         required=True,
@@ -45,6 +51,7 @@ def main() -> None:
             target_file=args.target,
             mode=args.mode,
             max_steps=args.max_steps,
+            repo_path=args.repo,
         )
     except (AgentAPIError, ValueError, RuntimeError) as exc:
         print(f"\n[ERROR] {exc}")

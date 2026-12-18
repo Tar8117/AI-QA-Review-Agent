@@ -8,7 +8,14 @@ from google.genai import types
 from google.genai.errors import APIError
 
 from core.prompts import QA_SYSTEM_PROMPT, REVIEW_SYSTEM_PROMPT
-from core.tools import write_code_file, read_code_file, run_tests
+from core.tools import (
+    DEFAULT_BASE_DIR,
+    list_project_files,
+    read_code_file,
+    run_tests,
+    set_target_repo,
+    write_code_file,
+)
 
 # Загружаем GEMINI_API_KEY из файла .env в переменные окружения
 load_dotenv()
@@ -18,6 +25,7 @@ class AgentAPIError(Exception):
 
 # Реестр доступных инструментов: связываем текстовое имя функции с реальным объектом функции в Python
 AVAILABLE_TOOLS: dict[str, Any] = {
+    "list_project_files": list_project_files,
     "read_code_file": read_code_file,
     "write_code_file": write_code_file,
     "run_tests": run_tests,
@@ -43,7 +51,7 @@ def send_with_retry(chat: Any, message: Any, max_retries: int = 5) -> Any:
     # не выполнится, чтобы не было непонятного возврата none
 
 
-def run_agent(target_file: str, mode: str = "test", max_steps: int = 10) -> str | None:
+def run_agent(target_file: str, mode: str = "test", max_steps: int = 10, repo_path: str | None = None) -> str | None:
     """
     Запускает автономный цикл AI-агента в выбранном режиме:
     - 'test': генерация и самоисправление unit-тестов на pytest
@@ -52,10 +60,12 @@ def run_agent(target_file: str, mode: str = "test", max_steps: int = 10) -> str 
     if not os.getenv("GEMINI_API_KEY"):
         raise RuntimeError("Ошибка: переменная GEMINI_API_KEY не найдена. Проверь файл .env")
 
+    active_repo = set_target_repo(repo_path) if repo_path else set_target_repo(DEFAULT_BASE_DIR)
+
     # Настраиваем промпт, набор инструментов и задачу в зависимости от режима
     if mode == "test":
         system_prompt = QA_SYSTEM_PROMPT
-        active_tools: list[Any] = [read_code_file, write_code_file, run_tests]
+        active_tools: list[Any] = [list_project_files, read_code_file, write_code_file, run_tests]
         initial_task = (
             f"Проанализируй файл `{target_file}`, напиши для него unit-тесты на pytest "
             "и убедись, что они проходят."
@@ -63,7 +73,7 @@ def run_agent(target_file: str, mode: str = "test", max_steps: int = 10) -> str 
 
     elif mode == "review":
         system_prompt = REVIEW_SYSTEM_PROMPT
-        active_tools = [read_code_file]
+        active_tools = [list_project_files, read_code_file]
         initial_task = f"Прочитай файл `{target_file}` и проведи его детальный Code Review."
     else:
         raise ValueError(f"Неизвестный режим '{mode}'. Допустимые значения: 'test', 'review'.")
@@ -80,7 +90,7 @@ def run_agent(target_file: str, mode: str = "test", max_steps: int = 10) -> str 
     )
 
     chat = client.chats.create(model="gemini-3.5-flash-lite", config=config)
-    print(f"\n[AGENT] Режим: {mode.upper()} | Цель: {target_file}")
+    print(f"\n[AGENT] Режим: {mode.upper()} | Проект: {active_repo} | Цель: {target_file}")
     response = send_with_retry(chat, initial_task)
 
     step = 0
